@@ -1,4 +1,3 @@
-import { Peer } from "peerjs";
 let ctx, master, noise;
 export function audio(o) {
   if (!window.AudioContext) return;
@@ -45,93 +44,130 @@ export function sound(f, end, len, v, type = "sine", pan = 0, delay = 0) {
   source.start(t);
   source.stop(t + len);
 }
+
+// Keep single-player independent of WebRTC and secure-context APIs.
+let leaving = Promise.resolve();
 export function network(host, id, lobby, begin, error) {
-  const code = host ? Math.random().toString(36).slice(2, 8).toUpperCase() : id,
-    key = "crying3-" + code,
-    peer = host ? new Peer(key) : new Peer(),
-    links = new Map();
-  let closed = false,
-    started = false,
-    timer = setTimeout(() => fail("Нет ответа от сервера или комнаты."), 16000);
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const code = host
+    ? Array.from(crypto.getRandomValues(new Uint8Array(6)), n => alphabet[n % 32]).join("")
+    : id.trim().toUpperCase();
+  const guests = new Set();
+  let room, channel, hostId, timer, poll;
+  let closed = false, started = false, relayReady = false;
   const net = {
-    host,
-    players: [],
-    me: "",
-    ondata: null,
+    host, players: [], me: "", ondata: null,
     close() {
+      if (closed) return;
       closed = true;
       clearTimeout(timer);
-      peer.destroy();
+      clearInterval(poll);
+      net.ondata = null;
+      if (room) leaving = room.leave().catch(console.warn);
     },
-    send(msg) {
-      for (let c of links.values()) if (c.open) c.send(msg);
+    send(data) {
+      if (started) send({ type: "game", data });
     },
     start() {
-      if (!host || !links.size || started) return;
+      if (closed || !host || !guests.size || started) return;
       started = true;
-      net.send({ start: true });
+      send({ type: "start" });
       begin();
     },
   };
-  function fail(text) {
+  function fail(message) {
     if (closed) return;
     net.close();
-    error(text);
+    error(message);
   }
-  function roster(players = [peer.id, ...links.keys()]) {
-    clearTimeout(timer);
+  function send(message, target = host ? [...guests] : hostId) {
+    if (closed || !target?.length) return;
+    channel.send(message, { target }).catch(err => {
+      if (!closed) console.warn("WebRTC", err);
+    });
+  }
+  function roster(players = [net.me, ...guests]) {
     net.players = players;
-    lobby({ host, players, code, me: peer.id });
-    if (host) net.send({ players });
+    lobby({ host, players, code, me: net.me, connecting: !relayReady });
+    if (host && guests.size) send({ type: "roster", players });
   }
-  function bind(c) {
-    c.on("open", () => {
-      if (closed) return;
-      if (host && (started || links.size >= 3)) {
-        c.send({ reject: true });
-        setTimeout(() => c.close(), 500);
-        return;
+  function ready() {
+    clearTimeout(timer);
+    clearInterval(poll);
+    relayReady = true;
+  }
+  function receive(m, { peerId }) {
+    if (closed || !m) return;
+    if (host) {
+      if (m.type === "guest") {
+        if (guests.has(peerId)) return;
+        if (started || guests.size >= 3) return send({ type: "reject" }, peerId);
+        guests.add(peerId);
+        ready();
+        return roster();
       }
-      links.set(c.peer, c);
-      if (host) roster();
-    });
-    c.on("data", (m) => {
-      if (!m || !links.has(c.peer)) return;
-      if (!host) {
-        if (m.reject) return fail("Игра уже началась или комната заполнена");
-        if (m.players) return roster(m.players);
-        if (m.start && !started) {
-          started = true;
-          begin();
-          return;
-        }
+      if (!guests.has(peerId)) return;
+    } else {
+      if (m.type === "host" && !hostId) {
+        hostId = peerId;
+        return send({ type: "guest" });
       }
-      if (started) net.ondata?.(m, c.peer);
-    });
-    const drop = () => {
-      if (closed) return;
-      if (!host) return fail("Соединение с хостом потеряно");
-      if (links.delete(c.peer)) roster();
+      if (peerId !== hostId) return;
+      if (m.type === "reject") return fail("Игра уже началась или комната заполнена.");
+      if (m.type === "roster" && Array.isArray(m.players) &&
+          m.players[0] === hostId && m.players.includes(net.me) && m.players.length <= 4) {
+        ready();
+        return roster(m.players);
+      }
+      if (m.type === "start" && !started && net.players.includes(net.me)) {
+        started = true;
+        return begin();
+      }
+    }
+    if (started && m.type === "game" && m.data) net.ondata?.(m.data, peerId);
+  }
+  async function connect() {
+    if (!globalThis.RTCPeerConnection || !crypto.subtle)
+      return fail("Для сетевой игры откройте сайт по HTTPS в браузере с WebRTC.");
+    const { joinRoom, selfId, getRelaySockets } = await import("@trystero-p2p/mqtt");
+    await leaving;
+    if (closed) return;
+    net.me = selfId;
+    room = joinRoom({
+      appId: "ahmedrty90231-ops/the-crying-one/v1",
+      password: code,
+      rtcConfig: { iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun.cloudflare.com:3478" },
+      ] },
+    }, code);
+    channel = room.makeAction("crying");
+    channel.onMessage = receive;
+    room.onPeerJoin = peerId => {
+      if (host) send({ type: "host" }, peerId);
     };
-    c.on("close", drop);
-    c.on("error", drop);
+    room.onPeerLeave = peerId => {
+      if (closed) return;
+      if (!host && hostId === peerId) return fail("Соединение с хостом потеряно.");
+      if (host && guests.delete(peerId)) roster();
+    };
+    const hasRelay = () => Object.values(getRelaySockets()).some(s => s.readyState === WebSocket.OPEN);
+    if (host) {
+      roster();
+      poll = setInterval(() => {
+        if (!closed && hasRelay()) {
+          ready();
+          roster();
+        }
+      }, 300);
+    }
+    timer = setTimeout(() => fail(hasRelay()
+      ? "Хост не ответил. Проверьте код комнаты или попробуйте другую сеть."
+      : "Нет связи с MQTT-брокерами. Проверьте сеть и доступ к WebSocket."), 30000);
   }
-  peer.on("open", (name) => {
-    net.me = name;
-    if (host) roster();
-    else bind(peer.connect(key, { reliable: true, serialization: "json" }));
-  });
-  peer.on("connection", (c) => {
-    if (host) bind(c);
-    else c.close();
-  });
-  peer.on("error", (e) => {
-    if (!started || !links.size)
-      fail(
-        e.type === "peer-unavailable"
-          ? "Комната не найдена. Проверьте код."
-          : "Не удалось подключиться к PeerServer. Проверьте сеть.",
-      );
+  connect().catch(err => {
+    console.error(err);
+    fail("Не удалось запустить сетевую игру. Обновите страницу и попробуйте снова.");
   });
   return net;
 }

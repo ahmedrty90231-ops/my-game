@@ -494,7 +494,8 @@ export default function App() {
               ) : room.players ? (
                 <>
                   <p className="flex items-center gap-3">
-                    <Wifi color="#80c894" /> Подключено · Код: {room.code}
+                    <Wifi color={room.connecting ? "#edc078" : "#80c894"} />
+                    {room.connecting ? "Подключение…" : "Комната"} · Код: {room.code}
                   </p>
                   <p>Игроки · {room.players.length} / 4</p>
                   {room.players.map((n: string, i: number) => (
