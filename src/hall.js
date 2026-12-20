@@ -219,6 +219,8 @@ export function hall(canvas, clock, quality) {
       ? 0.15 * Math.sin(t * 93)
       : 0.025 * Math.sin(t);
     ghost.update(dt, 0, false, flash);
+    contact.position.x = 0.08 + fixture.rotation.z * 0.88;
+    contact.scale.x = 1.05 + Math.abs(fixture.rotation.z) * 4;
     dust.position.set(
       0.21 * Math.sin(0.35 * t),
       0.23 * Math.cos(0.29 * t),
@@ -240,6 +242,12 @@ export function hall(canvas, clock, quality) {
     scene.traverse((o) => {
       o.geometry?.dispose();
       o.material?.dispose();
+    });
+    ghost.dispose();
+    ghost.root.traverse((o) => {
+      o.material?.map?.dispose();
+      o.material?.normalMap?.dispose();
+      o.material?.aoMap?.dispose();
     });
     plate.dispose();
     fogMap.dispose();

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import {
   Play,
+  Check,
   Users,
   Settings,
   Gamepad2,
@@ -63,25 +64,6 @@ try {
       });
   }
 } catch {}
-async function download() {
-  let html = await (await fetch(location.href)).text();
-  for (const name of ["hall", "cry", "material", "relief", "rough"]) {
-    let path = "/" + name + ".jpg";
-    let image = await (await fetch(path)).blob();
-    let url = await new Promise<string>((resolve, reject) => {
-      let r = new FileReader();
-      r.onload = () => resolve(String(r.result));
-      r.onerror = reject;
-      r.readAsDataURL(image);
-    });
-    html = html.split(path).join(url);
-  }
-  const link = document.createElement("a");
-  link.download = "THE-CRYING-ONE.html";
-  link.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 15000);
-}
 function grain() {
   let c = document.createElement("canvas");
   c.width = 800;
@@ -103,6 +85,9 @@ export default function App() {
   const canvas = useRef<HTMLCanvasElement>(null),
     engine = useRef<any>(null),
     net = useRef<any>(null);
+  const [hero, choose] = useState(
+    load("cry.hero") === "female" ? "female" : "male",
+  );
   const [screen, set] = useState("home"),
     [modal, show] = useState(""),
     [opt, update] = useState(
@@ -177,6 +162,11 @@ export default function App() {
     engine.current?.dispose();
     try {
       engine.current = game(canvas.current, opt, data, net.current, {
+        hero: net.current?.hero ?? hero,
+        capture: () => {
+          show("");
+          subtitle("");
+        },
         subtitle,
         status,
         save: (d: any) => save(sk, d),
@@ -218,6 +208,7 @@ export default function App() {
           fail(text);
           show("error");
         },
+        hero,
       );
     } catch {
       leave();
@@ -339,7 +330,7 @@ export default function App() {
               {menu(
                 "Новая игра",
                 saved ? RotateCcw : Play,
-                () => (saved ? show("new") : start()),
+                () => show("new"),
                 !saved,
               )}
               {menu("Сетевая игра", Users, () => show("online"))}
@@ -363,10 +354,10 @@ export default function App() {
           </button>
         </div>
       )}
-      {playing && !intro && (
+      {playing && !intro && !h.dead && (
         <div className="hud">
           <div className="damage" style={{ opacity: h.hit || 0 }} />
-          {h.scare && <div className="scare" />}
+
           {h.hidden && <div className="slits" />}
           <div className="stats">
             <HeartPulse color="#ef5349" />
@@ -493,13 +484,6 @@ export default function App() {
                     </option>
                   </select>
                 </label>
-                {location.protocol !== "file:" &&
-                  btn("Скачать игру · HTML", () =>
-                    download().catch(() => {
-                      fail("Нет доступа к файлам игры");
-                      show("error");
-                    }),
-                  )}
                 {btn("Готово", back, true)}
               </>
             )}
@@ -521,10 +505,36 @@ export default function App() {
                 {btn("Назад", back, true)}
               </>
             )}
+            {(modal === "new" || modal === "online") && (
+              <fieldset className="heroes">
+                <legend>Выбор персонажа</legend>
+                {(["male", "female"] as const).map((value) => {
+                  return (
+                    <button
+                      key={value}
+                      aria-pressed={hero === value}
+                      onClick={() => {
+                        choose(value);
+                        save("cry.hero", value);
+                        net.current?.selectHero(value);
+                      }}
+                    >
+                      <img src={`/${value}.png`} alt="" />
+                      {value === "male" ? "Мужчина" : "Женщина"}
+                      {hero === value && <Check className="selected" />}
+                    </button>
+                  );
+                })}
+              </fieldset>
+            )}
             {modal === "new" && (
               <>
-                <p>Текущее сохранение будет заменено.</p>
-                {btn("Начать заново", () => start(), true)}
+                {saved && <p>Текущее сохранение будет заменено.</p>}
+                {btn(
+                  saved ? "Начать заново" : "Начать игру",
+                  () => start(),
+                  true,
+                )}
                 {btn("Назад", back)}
               </>
             )}
@@ -543,7 +553,8 @@ export default function App() {
                     <div key={n}>
                       Игрок {i + 1}
                       {i === 0 ? " · Хост" : ""}
-                      {room.me === n ? " · Вы" : ""}
+                      {room.me === n ? " · Вы" : ""} ·{" "}
+                      {room.heroes?.[n] === "female" ? "Женщина" : "Мужчина"}
                     </div>
                   ))}
                   {room.host && room.players.length > 1 ? (
@@ -655,7 +666,11 @@ export default function App() {
                   screen === "loss" &&
                   saved &&
                   btn("С автосохранения", () => start(saved), true)}
-                {!online && btn("Новая игра", () => start())}
+                {!online &&
+                  btn("Новая игра", () => {
+                    leave();
+                    show("new");
+                  })}
                 {btn("Главное меню", leave)}
               </>
             )}

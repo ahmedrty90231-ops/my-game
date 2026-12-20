@@ -13,18 +13,21 @@ export function cinema(renderer, scene, camera) {
     environment,
     grade,
     active = false;
-  function init() {
-    const pmrem = new T.PMREMGenerator(renderer),
-      room = new RoomEnvironment();
-    environment = pmrem.fromScene(room, 0.025, 0.1, 50, { size: 128 });
-    room.dispose();
-    pmrem.dispose();
-    scene.environmentIntensity = 0.095;
+  function init(high) {
+    if (high) {
+      const pmrem = new T.PMREMGenerator(renderer),
+        room = new RoomEnvironment();
+      environment = pmrem.fromScene(room, 0.025, 0.1, 50, { size: 128 });
+      room.dispose();
+      pmrem.dispose();
+      scene.environmentIntensity = 0.032;
+    }
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(
-      new UnrealBloomPass(new T.Vector2(256, 144), 0.29, 0.52, 0.86),
-    );
+    if (high)
+      composer.addPass(
+        new UnrealBloomPass(new T.Vector2(256, 144), 0.29, 0.52, 0.86),
+      );
     composer.addPass(new OutputPass());
     grade = new ShaderPass({
       uniforms: {
@@ -34,12 +37,12 @@ export function cinema(renderer, scene, camera) {
       },
       vertexShader: `varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader: `varying vec2 vUv;uniform sampler2D tDiffuse;uniform float clock,danger;
-   void main(){vec2 p=vUv-.5;float r=dot(p,p);vec2 split=p*r*.042*danger;
+   void main(){vec2 p=vUv-.5;float r=dot(p,p);vec2 split=p*(r*.042+.012*max(0.,danger-1.))*danger;
    vec3 c=texture2D(tDiffuse,vUv).rgb;
    c.r=texture2D(tDiffuse,vUv+split).r;c.b=texture2D(tDiffuse,vUv-split).b;
    float l=dot(c,vec3(.2126,.7152,.0722));
    c=mix(vec3(l),c,.87)*vec3(.955,1.01,1.04);
-   c*=1.-smoothstep(.045,.57,r)*(.59+.22*danger);
+   c*=1.-smoothstep(.045,.57,r)*(.59+.16*danger);
    float grain=fract(52.982*fract(dot(gl_FragCoord.xy+fract(clock)*477.,vec2(.06711,.005837))));
    gl_FragColor=vec4(c+(grain-.5)*(.033+.055*danger),1.);}`,
     });
@@ -48,15 +51,30 @@ export function cinema(renderer, scene, camera) {
   return {
     resize(enabled) {
       active = enabled;
-      if (active && !composer) init();
+      if (active && !composer) init(true);
       scene.environment = active ? environment.texture : null;
       if (active)
         composer.setSize(renderer.domElement.width, renderer.domElement.height);
     },
-    draw(t, distance) {
-      if (!active) return renderer.render(scene, camera);
+    draw(t, distance, fatal = false) {
+      if (!active && !fatal) return renderer.render(scene, camera);
+      if (!composer) init(false);
+      if (!active && fatal) {
+        if (
+          composer.renderTarget1.width !== renderer.domElement.width ||
+          composer.renderTarget1.height !== renderer.domElement.height
+        )
+          composer.setSize(
+            renderer.domElement.width,
+            renderer.domElement.height,
+          );
+        for (const pass of composer.passes)
+          if (pass instanceof UnrealBloomPass) pass.enabled = false;
+      }
       grade.uniforms.clock.value = t;
-      grade.uniforms.danger.value = 1 - T.MathUtils.smoothstep(distance, 1, 10);
+      grade.uniforms.danger.value = fatal
+        ? 2.1 + 0.45 * Math.sin(t * 39)
+        : 1 - T.MathUtils.smoothstep(distance, 1, 10);
       composer.render();
     },
     dispose() {

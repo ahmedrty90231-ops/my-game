@@ -1,3 +1,4 @@
+import { capture } from "./fatal";
 import { prologue } from "./intro";
 import { cinema } from "./cinema";
 import * as T from "three";
@@ -16,18 +17,21 @@ const labels = {
   exit: "Панель выхода",
 };
 export function game(canvas, opt, data, net, ui) {
+  canvas.style.opacity = "1";
   const renderer = new T.WebGLRenderer({
     canvas,
     powerPreference: "high-performance",
     antialias: false,
   });
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.PCFShadowMap;
+  // r186+ folds PCFSoftShadowMap into PCFShadowMap with radius filtering.
+  renderer.shadowMap.type =
+    +T.REVISION >= 186 ? T.PCFShadowMap : T.PCFSoftShadowMap;
   const scene = new T.Scene(),
     cam = new T.PerspectiveCamera(70, 1, 0.042, 47);
   scene.add(cam);
   scene.background = new T.Color(0x070c0e);
-  scene.fog = new T.FogExp2(0x0d171a, 0.065);
+  scene.fog = new T.FogExp2(0x070e12, 0.103);
   const w = world(scene, cam),
     { items, doors, move, sight, route } = w,
     beast = actor(scene, w.cloth),
@@ -95,7 +99,7 @@ export function game(canvas, opt, data, net, ui) {
     scare = 0,
     beat = 0,
     sob = 0,
-    deathAt = 0,
+    deathScene,
     goal = { x: 0, z: -18 },
     path = [],
     replan = 0,
@@ -184,7 +188,7 @@ export function game(canvas, opt, data, net, ui) {
       duck,
       run,
       hidden: !!hidden,
-      scare: t < scare || dead,
+      dead,
       time: Math.floor(t),
       msg: t < until ? msg : "",
       prompt: hidden
@@ -280,7 +284,7 @@ export function game(canvas, opt, data, net, ui) {
           return;
         }
         o.open = !o.open;
-        spatial(o, 335, 78, 1.05, 0.095, "sawtooth");
+
         if (dist(mob, o) < 12) {
           goal = { x: o.x, z: o.z };
           alert = t + 4;
@@ -387,7 +391,7 @@ export function game(canvas, opt, data, net, ui) {
   }
   on(window, "resize", () => settings(opt));
   on(window, "keydown", (e) => {
-    if (paused || done || e.repeat) return;
+    if (paused || dead || done || e.repeat) return;
     if (intro) {
       if (e.code === "Space") {
         e.preventDefault();
@@ -408,14 +412,14 @@ export function game(canvas, opt, data, net, ui) {
       ui.pause();
   });
   on(canvas, "pointerdown", (e) => {
-    if (paused || intro) return;
+    if (dead || paused || intro) return;
     if (!navigator.maxTouchPoints && !document.pointerLockElement)
       canvas.requestPointerLock?.()?.catch(() => {});
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
   });
   on(window, "pointermove", (e) => {
-    if (paused || hidden || intro) return;
+    if (dead || paused || hidden || intro) return;
     let locked = document.pointerLockElement === canvas;
     if (!locked && drag?.id !== e.pointerId) return;
     let k =
@@ -520,14 +524,23 @@ export function game(canvas, opt, data, net, ui) {
       sound(350 + R() * 630, 90 + R() * 230, 1.21, 0.061, "sawtooth");
     sound(3400, 90, 1.3, 0.36, "noise");
   }
+  function fatal() {
+    if (dead || done) return;
+    dead = true;
+    paused = false;
+    keys.clear();
+    drag = null;
+    ui.capture();
+    updateHud();
+    for (const a of actors.values()) a.root.visible = false;
+    deathScene = capture(cam, beast, w, p, mob, fx, canvas);
+  }
   function hurt() {
     p.hp -= 34;
     hit = 1;
     sound(850, 51, 0.67, 0.38, "noise");
     if (p.hp <= 0) {
-      shock();
-      dead = true;
-      deathAt = t + 1.25;
+      fatal();
       net?.send({ lost: true });
     }
   }
@@ -590,7 +603,6 @@ export function game(canvas, opt, data, net, ui) {
     for (let d of doors)
       if (!d.open && dist(d, mob) < 1 && Math.abs(dest.z - d.z) < 0.88) {
         d.open = true;
-        spatial(d, 380, 79, 0.92, 0.1, "sawtooth");
       }
     let len = dist(dest, mob);
     if (len < 0.04) return;
@@ -625,13 +637,12 @@ export function game(canvas, opt, data, net, ui) {
   }
   if (net)
     net.ondata = (m, id) => {
-      if (done) return;
+      if (done || dead) return;
       if (!authority && intro && (m.introEnded || m.state)) play();
       if (m.lost && !dead) {
-        dead = true;
-        deathAt = t + 1;
-        shock();
+        fatal();
         if (authority) net.send({ lost: true });
+        return;
       }
       if (authority) {
         if (
@@ -677,6 +688,7 @@ export function game(canvas, opt, data, net, ui) {
     if (t > nextNet) {
       nextNet = t + 0.064;
       let pose = {
+        hero: ui.hero,
         x: p.x,
         z: p.z,
         yaw: p.yaw,
@@ -701,13 +713,16 @@ export function game(canvas, opt, data, net, ui) {
     }
     for (let [id, a] of others) {
       if (!actors.has(id))
-        actors.set(id, { ...actor(scene, w.cloth, false), ...a });
+        actors.set(id, {
+          ...a,
+          ...actor(scene, w.cloth, false, a.hero ?? net.heroes[id]),
+        });
       let o = actors.get(id);
       smooth(o, a, dt);
       o.root.visible = !a.hidden;
       o.root.position.set(o.x, floor(o.z), o.z);
       o.root.rotation.y = o.yaw + Math.PI;
-      o.update(dt, a.speed, a.duck, false);
+      o.update(dt, a.speed, a.duck, false, a.beam);
     }
   }
   function frame(now) {
@@ -740,12 +755,13 @@ export function game(canvas, opt, data, net, ui) {
     if ((paused && !net) || dt <= 0) return;
     t += dt;
     if (dead) {
-      if (t > deathAt) finish(false);
+      if (deathScene(now, dt)) finish(false);
       return;
     }
     player(dt);
     if (authority) {
       hunt(dt);
+      if (dead) return;
       if (t > nextEvent) {
         let n = Math.floor(R() * 4);
         event(n);
@@ -754,6 +770,24 @@ export function game(canvas, opt, data, net, ui) {
       }
     } else smooth(mob, remoteMob, dt);
     multiplayer(dt);
+    for (const door of doors) {
+      if (
+        door.wasOpen !== undefined &&
+        door.wasOpen !== door.open &&
+        dist(door, p) < 10
+      ) {
+        spatial(
+          door,
+          door.open ? 335 : 134,
+          door.open ? 78 : 390,
+          0.94,
+          0.088,
+          "sawtooth",
+        );
+        spatial(door, 750, 145, 0.78, 0.13, "noise");
+      }
+      door.wasOpen = door.open;
+    }
     let d = dist(mob, p);
     beast.root.visible = d < 25;
     beast.root.position.set(mob.x, floor(mob.z), mob.z);
@@ -802,7 +836,7 @@ export function game(canvas, opt, data, net, ui) {
       updateHud();
       nextHud = t + 0.085;
     }
-    fx.draw(t, d);
+    fx.draw(t, t < scare ? 0 : d);
   }
   function dispose() {
     cancelAnimationFrame(raf);
@@ -824,6 +858,8 @@ export function game(canvas, opt, data, net, ui) {
       }
     });
     for (let resource of resources) resource.dispose();
+    beast.dispose();
+    actors.forEach((a) => a.dispose());
     w.torch.shadow.dispose();
     fx.dispose();
     renderer.dispose();

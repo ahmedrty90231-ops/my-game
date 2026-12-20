@@ -79,7 +79,7 @@ export function world(scene, cam) {
         normalMap,
         roughnessMap,
         normalScale: new T.Vector2(depth, depth),
-        roughness: 1,
+        roughness: i === 1 ? 0.48 : i === 0 ? 0.82 : 1,
         metalness: i === 2 ? 0.48 : 0,
       }),
     );
@@ -637,10 +637,10 @@ export function world(scene, cam) {
   let red = light(0xff190b, 9, 6),
     cold = light(0xc4eeff, 13, 9),
     next = light(0x98c8d9, 14, 10),
-    fill = light(0xf9e0c4, 0.9, 5),
-    ambient = new T.HemisphereLight(0x9ab6c4, 0x858687, 0.4);
+    fill = light(0xf9e0c4, 0.3, 5),
+    ambient = new T.HemisphereLight(0x9ab6c4, 0x858687, 0.13);
   scene.add(ambient);
-  let torch = new T.SpotLight(0xffefd8, 31, 19, 0.53, 0.77, 1.52);
+  let torch = new T.SpotLight(0xffefd8, 54, 23, 0.36, 0.62, 1.62);
   torch.position.set(0.055, -0.028, -0.17);
   torch.target.position.set(0, 0, -6);
   cam.add(torch, torch.target);
@@ -715,6 +715,29 @@ export function world(scene, cam) {
   cx.fillStyle = grad;
   cx.fillRect(0, 0, 64, 64);
   let halo = new T.CanvasTexture(cv);
+  const motes = [];
+  for (let i = 0; i < 160; i++) {
+    const z = 0.65 + R() * 5,
+      angle = R() * 2 * pi,
+      radius = 0.24 * z * Math.sqrt(R());
+    motes.push(Math.cos(angle) * radius, Math.sin(angle) * radius, -z);
+  }
+  const grit = new T.Points(
+    new T.BufferGeometry().setAttribute(
+      "position",
+      new T.Float32BufferAttribute(motes, 3),
+    ),
+    new T.PointsMaterial({
+      map: halo,
+      transparent: true,
+      depthWrite: false,
+      size: 0.015,
+      opacity: 0.54,
+      color: 0xffe3bc,
+    }),
+  );
+  beam.add(grit);
+  let lagYaw, lagPitch;
   dust.material.map = halo;
   dust.material.size = 0.032;
   for (let i = 0; i < 15; i++) {
@@ -794,16 +817,28 @@ export function world(scene, cam) {
     dust.position.y = 0.11 * Math.cos(0.36 * t);
     let z = Math.min(-2, Math.max(-44, Math.round((p.z + 2) / 6) * 6 - 2));
     cold.position.set(Math.abs(p.x) > 3 ? p.x : 0, floor(z) + 2.98, z);
-    cold.intensity = f * 14;
+    cold.intensity = f * 6.2;
     next.position.set(0, floor(z - 7) + 2.88, z - 7);
-    next.intensity = f * 16;
+    next.intensity = f * 6.8;
     red.position.set(1.86, 2, Math.min(-4, Math.round((p.z + 4) / 9) * 9 - 4));
     red.intensity = 6 + 2 * Math.sin(t * 2);
     fill.position.copy(cam.position);
-    ambient.intensity = p.power ? 0.92 : 0.39;
+    ambient.intensity = p.power ? 0.307 : 0.13;
     lever.rotation.z = p.power ? 0 : pi;
     torch.visible = lit;
     beam.visible = lit && torch.castShadow;
+    grit.rotation.z = 0.09 * t;
+    grit.position.y = 0.075 * Math.sin(t * 0.49);
+    const yaw = cam.rotation.y,
+      pitch = cam.rotation.x;
+    lagYaw = T.MathUtils.damp(lagYaw ?? yaw, yaw, 12, dt);
+    lagPitch = T.MathUtils.damp(lagPitch ?? pitch, pitch, 13, dt);
+    const dx = T.MathUtils.clamp(yaw - lagYaw, -0.16, 0.16);
+    const dy = T.MathUtils.clamp(lagPitch - pitch, -0.12, 0.12);
+    torch.target.position.set(6 * dx, 6 * dy, -6);
+    beam.rotation.set(dy, -dx, 0);
+    hand.position.x = 0.29 + 0.23 * dx;
+    hand.rotation.z = dx * 0.26;
     hand.position.y = T.MathUtils.damp(
       hand.position.y,
       (lit ? -0.217 : -0.46) + 0.08 * reach,
@@ -811,8 +846,8 @@ export function world(scene, cam) {
       dt,
     );
     hand.position.z = -0.51 - reach * 0.22;
-    hand.rotation.x = 0.1 * Math.sin(t * 2) * 0.1 + 0.25 * reach;
-    hand.rotation.y = -0.15 * reach;
+    hand.rotation.x = dy + 0.1 * Math.sin(t * 2) * 0.1 + 0.25 * reach;
+    hand.rotation.y = -dx - 0.15 * reach;
     if (event) {
       can.rotation.z = 0;
       can.position.set(
@@ -841,13 +876,15 @@ export function world(scene, cam) {
       )
         d.open = true;
       d.slide = T.MathUtils.damp(d.slide, +d.open, 5, dt);
-      d.g.position.z = d.z - 1.74 * d.slide;
+      d.g.position.z = d.z - 1.74 * T.MathUtils.smoothstep(d.slide, 0, 1);
     }
   }
   return {
     doors,
     items,
     torch,
+    beam,
+    fill,
     hand,
     cloth: mats[3],
     tick,
