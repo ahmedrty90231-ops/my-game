@@ -4,12 +4,21 @@ import { cinema } from "./cinema";
 import * as T from "three";
 import { world, notes, rooms, cardIds, dist, floor } from "./world";
 import { actor } from "./rig";
-import { audio, sound, network } from "./services";
+import { shuffleSites, validLayout, sites } from "./layout";
+import {
+  audio,
+  sound,
+  network,
+  sample,
+  proximity,
+  stopEffects,
+} from "./services";
 export { audio, network, notes, rooms, cardIds };
 const { sin, cos, atan2, random: R } = Math,
   { clamp, damp } = T.MathUtils;
 const labels = {
   key: "Взять карту",
+  energy: "Выпить энергетик",
   battery: "Заменить батарею",
   power: "Включить питание",
   read: "Прочитать записку",
@@ -32,7 +41,14 @@ export function game(canvas, opt, data, net, ui) {
   scene.add(cam);
   scene.background = new T.Color(0x070c0e);
   scene.fog = new T.FogExp2(0x070e12, 0.103);
-  const w = world(scene, cam),
+  const layout =
+    net?.layout ??
+    (validLayout(data?.layout)
+      ? data.layout
+      : data
+        ? [...cardIds, ...sites.filter((n) => !cardIds.includes(n))]
+        : shuffleSites());
+  const w = world(scene, cam, layout),
     { items, doors, move, sight, route } = w,
     beast = actor(scene, w.cloth),
     authority = !net || net.host,
@@ -41,7 +57,9 @@ export function game(canvas, opt, data, net, ui) {
     actors = new Map(),
     controller = new AbortController();
   const p = {
-      x: net ? (net.players.indexOf(me) - 1.5) * 0.57 : 0,
+      x: net
+        ? (net.players.indexOf(me) - (net.players.length - 1) * 0.5) * 0.57
+        : 0,
       z: 1.54,
       hp: 100,
       bat: 100,
@@ -50,7 +68,12 @@ export function game(canvas, opt, data, net, ui) {
       taken: [],
       power: false,
       yaw: 0,
+      boostUntil: 0,
       ...data,
+      layout,
+      ...(data && !data.layout
+        ? { taken: data.cards || [], opened: data.opened?.slice(0, 16) }
+        : {}),
     },
     mob = {
       x: 0,
@@ -88,6 +111,7 @@ export function game(canvas, opt, data, net, ui) {
     drag = null,
     step = 0,
     phase = 0,
+    gait = 0,
     msg = "",
     until = 0,
     saveAt = t + 5,
@@ -172,13 +196,14 @@ export function game(canvas, opt, data, net, ui) {
     ui.save({
       ...p,
       hp: Math.max(45, p.hp),
-      time: Math.floor(t),
+      time: t,
       opened: doors.map((d) => d.open),
     });
   }
   function updateHud() {
     let h = {
       cards: p.cards,
+      boost: Math.max(0, Math.ceil(p.boostUntil - t)),
       notes: p.notes,
       hp: Math.max(0, p.hp),
       bat: Math.ceil(p.bat),
@@ -208,6 +233,7 @@ export function game(canvas, opt, data, net, ui) {
   function finish(win) {
     if (done) return;
     done = true;
+    stopEffects();
     updateHud();
     ui.finish(win);
   }
@@ -219,6 +245,7 @@ export function game(canvas, opt, data, net, ui) {
   }
   function pause() {
     paused = true;
+    if (!net) stopEffects();
     keys.clear();
     drag = null;
     tx = ty = jx = jy = 0;
@@ -264,7 +291,7 @@ export function game(canvas, opt, data, net, ui) {
   }
   function syncItems() {
     for (let o of items)
-      if (["key", "battery"].includes(o.type)) {
+      if (["key", "battery", "energy"].includes(o.type)) {
         o.g.userData.taken = p.taken.includes(o.n);
         o.g.visible = !o.g.userData.taken;
       }
@@ -291,6 +318,7 @@ export function game(canvas, opt, data, net, ui) {
         }
         break;
       case "key":
+      case "energy":
       case "battery":
         if (p.taken.includes(o.n)) return;
         p.taken.push(o.n);
@@ -298,6 +326,9 @@ export function game(canvas, opt, data, net, ui) {
           p.cards.push(o.n);
           say("Карта доступа · " + p.cards.length + " / 5");
           sound(530, 920, 0.52, 0.13);
+        } else if (o.type === "energy") {
+          if (id === me) drink();
+          else net?.send({ drink: id });
         } else if (id === me) heal();
         else net?.send({ heal: id });
         syncItems();
@@ -313,6 +344,13 @@ export function game(canvas, opt, data, net, ui) {
         if (!p.notes.includes(o.n)) p.notes.push(o.n);
         break;
     }
+  }
+  function drink() {
+    p.boostUntil = t + 12;
+    say("Адреналин · бег +35%");
+    if (!sample("drink", 0.7))
+      for (let i = 0; i < 3; i++)
+        sound(450, 110, 0.23, 0.12, "sine", 0, i * 0.24);
   }
   function heal() {
     p.hp = Math.min(100, p.hp + 15);
@@ -373,7 +411,7 @@ export function game(canvas, opt, data, net, ui) {
     if (o.type === "exit") {
       if (!p.power) say("Нет питания");
       else if (![7, 13].every((i) => p.notes.includes(i)))
-        say("Найдите улики у врача и в морге");
+        say("Найдите карту пациента и бирку");
       else ui.keypad();
       return;
     }
@@ -473,7 +511,15 @@ export function game(canvas, opt, data, net, ui) {
       z = has("KeyS", "ArrowDown") - has("KeyW", "ArrowUp") + jy,
       l = Math.hypot(x, z),
       fast = (run || keys.has("ShiftLeft") || keys.has("ShiftRight")) && !duck,
-      scale = (fast ? 4.78 : duck ? 1.22 : 2.44) / Math.max(1, l);
+      scale =
+        (fast ? 4.78 * (p.boostUntil > t ? 1.35 : 1) : duck ? 1.22 : 2.44) /
+        Math.max(1, l);
+    const fov = t < p.boostUntil ? 77 : 70;
+    if (cam.fov !== fov) {
+      cam.fov =
+        Math.abs(cam.fov - fov) < 0.01 ? fov : damp(cam.fov, fov, 5, dt);
+      cam.updateProjectionMatrix();
+    }
     velocityX = damp(velocityX, (x * c + z * s) * scale, 11, dt);
     velocityZ = damp(velocityZ, (z * c - x * s) * scale, 11, dt);
     let a = { x: p.x, z: p.z };
@@ -481,11 +527,21 @@ export function game(canvas, opt, data, net, ui) {
     let delta = dist(a, p);
     activity = delta / Math.max(0.001, dt);
     step += delta;
+    gait = (gait + delta * (fast ? 2.52 : 2.87)) % (2 * Math.PI);
     phase += delta * (fast ? 4.5 : 5.9);
+    const steps = sample("footsteps", 0, true);
+    if (steps) {
+      steps.gain.gain.setTargetAtTime(
+        activity < 0.18 ? 0 : duck ? 0.08 : fast ? 0.48 : 0.29,
+        steps.source.context.currentTime,
+        0.045,
+      );
+      steps.source.playbackRate.value = fast ? 1.42 : duck ? 0.8 : 1;
+    }
     if (step > (fast ? 1.26 : 0.88)) {
       step = 0;
-      sound(104, 39, 0.32, duck ? 0.042 : fast ? 0.28 : 0.155);
-      sound(700, 145, 0.28, 0.06, "noise");
+      if (!steps) sound(104, 39, 0.32, duck ? 0.042 : fast ? 0.28 : 0.155);
+      if (!steps) sound(700, 145, 0.28, 0.06, "noise");
     }
     if (light && !hidden) p.bat = Math.max(0, p.bat - dt * 0.35);
     p.beam = light && p.bat > 0 && !hidden && t > blink;
@@ -527,6 +583,8 @@ export function game(canvas, opt, data, net, ui) {
   function fatal() {
     if (dead || done) return;
     dead = true;
+    stopEffects();
+    sample("screamer", 0.68);
     paused = false;
     keys.clear();
     drag = null;
@@ -568,10 +626,10 @@ export function game(canvas, opt, data, net, ui) {
         goal = { x: target.x, z: target.z };
         alert = t + 3.6;
       } else if (dist(goal, mob) < 0.63 || (!path.length && t > replan + 0.6)) {
-        let n = Math.floor(R() * 8);
+        let n = Math.floor(R() * 16);
         goal =
           R() < 0.53
-            ? { x: 0, z: clamp(p.z + R() * 20 - 10, -55, 1) }
+            ? { x: 0, z: clamp(p.z + R() * 20 - 10, -103, 1) }
             : { x: R() < 0.5 ? -5 : 5, z: -6 * n };
         replan = 0;
       }
@@ -585,7 +643,7 @@ export function game(canvas, opt, data, net, ui) {
       attackAt = t + 4;
       alert = 0;
       retreat = t + 3;
-      goal = { x: 0, z: clamp(mob.z + (mob.z > target.z ? 8 : -8), -56, 1) };
+      goal = { x: 0, z: clamp(mob.z + (mob.z > target.z ? 8 : -8), -104, 1) };
       replan = 0;
     }
     let dest;
@@ -649,7 +707,7 @@ export function game(canvas, opt, data, net, ui) {
           m.pose &&
           Number.isFinite(m.pose.x + m.pose.z + m.pose.yaw) &&
           Math.abs(m.pose.x) < 15 &&
-          m.pose.z >= -58 &&
+          m.pose.z >= -106 &&
           m.pose.z <= 2.5
         )
           others.set(id, m.pose);
@@ -665,6 +723,7 @@ export function game(canvas, opt, data, net, ui) {
       } else {
         if (m.won) finish(true);
         if (m.hurt === me) hurt();
+        if (m.drink === me) drink();
         if (m.heal === me) heal();
         if (m.event !== undefined) event(m.event);
         if (m.state) {
@@ -689,6 +748,8 @@ export function game(canvas, opt, data, net, ui) {
       nextNet = t + 0.064;
       let pose = {
         hero: ui.hero,
+        gait,
+        pitch,
         x: p.x,
         z: p.z,
         yaw: p.yaw,
@@ -722,7 +783,11 @@ export function game(canvas, opt, data, net, ui) {
       o.root.visible = !a.hidden;
       o.root.position.set(o.x, floor(o.z), o.z);
       o.root.rotation.y = o.yaw + Math.PI;
-      o.update(dt, a.speed, a.duck, false, a.beam);
+      o.pitch = damp(o.pitch || 0, a.pitch || 0, 15, dt);
+      const diff = (a.gait || 0) - (o.gait || 0);
+      o.gait =
+        (o.gait || 0) + atan2(sin(diff), cos(diff)) * (1 - Math.exp(-15 * dt));
+      o.update(dt, a.speed, a.duck, false, a.beam, o.pitch, o.gait);
     }
   }
   function frame(now) {
@@ -776,15 +841,17 @@ export function game(canvas, opt, data, net, ui) {
         door.wasOpen !== door.open &&
         dist(door, p) < 10
       ) {
-        spatial(
-          door,
-          door.open ? 335 : 134,
-          door.open ? 78 : 390,
-          0.94,
-          0.088,
-          "sawtooth",
-        );
-        spatial(door, 750, 145, 0.78, 0.13, "noise");
+        if (!sample("door", 0.66 / (1 + dist(door, p) * 0.35))) {
+          spatial(
+            door,
+            door.open ? 335 : 134,
+            door.open ? 78 : 390,
+            0.94,
+            0.088,
+            "sawtooth",
+          );
+          spatial(door, 750, 145, 0.78, 0.13, "noise");
+        }
       }
       door.wasOpen = door.open;
     }
@@ -797,7 +864,8 @@ export function game(canvas, opt, data, net, ui) {
       monsterStep = t + 0.81 / mob.speed;
       spatial(mob, 121, 41, 0.38, 0.57, "sine");
     }
-    if (t > sob) {
+    const effects = proximity(p, mob, floor(mob.z) - floor(p.z), d);
+    if (!effects.cry && t > sob) {
       sob = t + 5 + R() * 6;
       for (let i = 0; i < 3; i++)
         sound(
@@ -811,7 +879,7 @@ export function game(canvas, opt, data, net, ui) {
         );
       sound(590, 1400, 1.6, 0.048, "noise");
     }
-    if (t > beat && d < 16) {
+    if (!effects.beat && t > beat && d < 16) {
       beat = t + 0.36 + d * 0.045;
       sound(83, 38, 0.36, 0.31 / (1 + d * 0.12));
       sound(94, 41, 0.22, 0.09, "sine", 0, 0.16);
@@ -841,6 +909,7 @@ export function game(canvas, opt, data, net, ui) {
   function dispose() {
     cancelAnimationFrame(raf);
     done = true;
+    stopEffects();
     controller.abort();
     if (net) net.ondata = null;
     let resources = new Set();

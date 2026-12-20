@@ -1,3 +1,75 @@
+import { shuffleSites, validLayout } from "./layout";
+const samples = new Map(),
+  loops = new Map();
+function loadSamples() {
+  for (const key of [
+    "ambient",
+    "crying",
+    "door",
+    "screamer",
+    "heartbeat",
+    "footsteps",
+    "drink",
+  ]) {
+    fetch(`/sounds/${key}.mp3`)
+      .then((res) => {
+        if (!res.ok) throw Error(res.status);
+        return res.arrayBuffer();
+      })
+      .then((data) => ctx.decodeAudioData(data))
+      .then((buffer) => {
+        samples.set(key, buffer);
+        if (key === "ambient") sample(key, 0.42, true);
+      })
+      .catch((e) => console.warn("Using synthesized sound:", key, e));
+  }
+}
+export function sample(key, volume = 1, loop = false) {
+  if (!samples.has(key)) return false;
+  if (loops.has(key)) return loops.get(key);
+  const source = ctx.createBufferSource(),
+    gain = ctx.createGain();
+  source.buffer = samples.get(key);
+  source.loop = loop;
+  gain.gain.value = volume;
+  source.connect(gain);
+  let spatial;
+  if (key === "crying") {
+    spatial = ctx.createPanner();
+    spatial.panningModel = "HRTF";
+    spatial.refDistance = 2.5;
+    spatial.rolloffFactor = 1.35;
+    gain.connect(spatial).connect(master);
+  } else gain.connect(master);
+  source.start();
+  const node = { source, gain, spatial };
+  if (loop) loops.set(key, node);
+  return node;
+}
+export function stopEffects() {
+  for (const [key, node] of loops)
+    if (key !== "ambient") {
+      node.source.stop();
+      loops.delete(key);
+    }
+}
+export function proximity(p, mob, dy, d) {
+  const cry = sample("crying", 0.74, true),
+    beat = sample("heartbeat", 0, true);
+  if (cry) {
+    const x = mob.x - p.x,
+      z = mob.z - p.z,
+      c = Math.cos(p.yaw),
+      s = Math.sin(p.yaw);
+    cry.spatial.setPosition(x * c - z * s, dy, x * s + z * c);
+  }
+  if (beat) {
+    const danger = Math.max(0, 1 - d / 16);
+    beat.gain.gain.setTargetAtTime(0.6 * danger, ctx.currentTime, 0.08);
+    beat.source.playbackRate.value = 0.92 + 0.65 * danger;
+  }
+  return { cry, beat };
+}
 let ctx, master, noise;
 export function audio(o) {
   if (!window.AudioContext) return;
@@ -5,6 +77,7 @@ export function audio(o) {
     ctx = new AudioContext();
     master = ctx.createGain();
     master.connect(ctx.destination);
+    loadSamples();
     noise = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
     let d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -94,7 +167,8 @@ export function network(host, id, lobby, begin, error, hero = "male") {
     start() {
       if (closed || !host || !guests.size || started) return;
       started = true;
-      send({ type: "start" });
+      net.layout = shuffleSites();
+      send({ type: "start", layout: net.layout });
       begin();
     },
   };
@@ -132,7 +206,7 @@ export function network(host, id, lobby, begin, error, hero = "male") {
     if (host) {
       if (m.type === "guest") {
         if (guests.has(peerId)) return;
-        if (started || guests.size >= 3)
+        if (started || guests.size >= 5)
           return send({ type: "reject" }, peerId);
         guests.add(peerId);
         heroes[peerId] = valid(m.hero);
@@ -157,7 +231,7 @@ export function network(host, id, lobby, begin, error, hero = "male") {
         Array.isArray(m.players) &&
         m.players[0] === hostId &&
         m.players.includes(net.me) &&
-        m.players.length <= 4
+        m.players.length <= 6
       ) {
         ready();
         for (const id of m.players)
@@ -165,6 +239,9 @@ export function network(host, id, lobby, begin, error, hero = "male") {
         return roster(m.players);
       }
       if (m.type === "start" && !started && net.players.includes(net.me)) {
+        if (!validLayout(m.layout))
+          return fail("Обновите игру: версия хоста отличается.");
+        net.layout = m.layout;
         started = true;
         return begin();
       }

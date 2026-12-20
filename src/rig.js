@@ -2,6 +2,65 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 const loader = new GLTFLoader();
+const props = new Map();
+export function attachProp(parent, name, length, forward = 1) {
+  const fallback = parent.children.slice();
+  if (!props.has(name))
+    props.set(
+      name,
+      loader
+        .loadAsync(`/models/${name}.glb`)
+        .then(({ scene }) => {
+          const pivot = new T.Group();
+          pivot.add(scene);
+          pivot.updateMatrixWorld(true);
+          const parts = [];
+          scene.traverse((o) => {
+            if (o.isMesh) parts.push(o);
+          });
+          if (name === "flashlight") {
+            // The export has a rotated Sketchfab root. Align the tail-to-lens vector.
+            const center = (i) =>
+              new T.Box3()
+                .setFromObject(parts[i], true)
+                .getCenter(new T.Vector3());
+            const axis = center(4).sub(center(1)).normalize();
+            pivot.quaternion.setFromUnitVectors(axis, new T.Vector3(0, 0, 1));
+          }
+          pivot.updateMatrixWorld(true);
+          const bounds = new T.Box3().setFromObject(pivot, true);
+          const size = bounds.getSize(new T.Vector3())[
+            name === "energy" ? "y" : "z"
+          ];
+          if (!(size > 0)) throw Error("Empty prop");
+          pivot.position.copy(bounds.getCenter(new T.Vector3())).negate();
+          const base = new T.Group();
+          base.add(pivot);
+          base.scale.setScalar(1 / size);
+          return base;
+        })
+        .catch((err) => {
+          props.delete(name);
+          throw err;
+        }),
+    );
+  props
+    .get(name)
+    .then((base) => {
+      const obj = base.clone();
+      obj.scale.multiplyScalar(length);
+      if (forward < 0) obj.rotation.y = Math.PI;
+      obj.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = name === "energy";
+          o.receiveShadow = true;
+        }
+      });
+      parent.add(obj);
+      fallback.forEach((o) => (o.visible = false));
+    })
+    .catch((err) => console.warn(name, err));
+}
 const { sin, cos } = Math;
 const { damp, smoothstep } = T.MathUtils;
 
@@ -66,11 +125,13 @@ function flashlight(parent) {
     part.position.z = z;
     lamp.add(part);
   }
+  attachProp(lamp, "flashlight", 0.26);
   const spot = new T.SpotLight(0xffebc4, 0, 13, 0.37, 0.67, 1.6);
   spot.position.z = 0.14;
   spot.target.position.z = 5;
   lamp.add(spot, spot.target);
-  return (x, y, z, on) => {
+  return (x, y, z, on, pitch) => {
+    lamp.rotation.x = -pitch;
     lamp.position.set(x, y, z);
     spot.intensity = on ? 24 : 0;
     lens.color.setHex(on ? 0xfff8de : 0x343536);
@@ -95,6 +156,20 @@ export function actor(parent, cloth, enemy = true, hero = "male") {
     weight = 0,
     attack = 0,
     disposed = false;
+  const placeholder = new T.Group();
+  for (const [y, r, h] of [
+    [1.65, 0.14, 0.34],
+    [0.79, 0.24, 1.48],
+  ]) {
+    const piece = new T.Mesh(
+      new T.CapsuleGeometry(r, h - 2 * r),
+      new T.MeshStandardMaterial({ color: enemy ? 0x242328 : 0x676853 }),
+    );
+    piece.position.y = y;
+    piece.castShadow = true;
+    placeholder.add(piece);
+  }
+  body.add(placeholder);
   const ready = loader
     .loadAsync(`/models/${name}.glb`)
     .then(({ scene, animations }) => {
@@ -146,7 +221,35 @@ export function actor(parent, cloth, enemy = true, hero = "male") {
         fit.add(scene);
         body.add(fit);
       }
-      mixer = new T.AnimationMixer(scene);
+      placeholder.visible = false;
+      mixer = new T.AnimationMixer(body);
+      if (
+        enemy &&
+        !animations.length &&
+        meshes.every((m) => m.morphTargetInfluences)
+      ) {
+        for (const [state, duration, stride, lunge] of [
+          ["idle", 2.8, 0.04, 0.025],
+          ["walk", 0.91, 0.54, 0.05],
+          ["run", 0.52, 1, 0.22],
+          ["attack", 0.54, 0.23, 1],
+        ]) {
+          const times = [0, 0.25, 0.5, 0.75, 1].map((v) => v * duration);
+          const tracks = meshes.flatMap((m) => [
+            new T.NumberKeyframeTrack(
+              `${m.uuid}.morphTargetInfluences[0]`,
+              times,
+              [0, stride, 0, -stride, 0],
+            ),
+            new T.NumberKeyframeTrack(
+              `${m.uuid}.morphTargetInfluences[1]`,
+              times,
+              [0, lunge, lunge * 0.95, lunge * 0.73, 0],
+            ),
+          ]);
+          animations.push(new T.AnimationClip(state, duration, tracks));
+        }
+      }
       for (const [key, re] of Object.entries({
         idle: /idle|stand/i,
         walk: /walk|patrol/i,
@@ -181,8 +284,19 @@ export function actor(parent, cloth, enemy = true, hero = "male") {
         b.quaternion.premultiply(rotation.setFromAxisAngle(axis, a));
       }
   }
-  function update(dt, speed = 0, crouch = false, strike = false, lit = false) {
-    if (!model) return;
+  function update(
+    dt,
+    speed = 0,
+    crouch = false,
+    strike = false,
+    lit = false,
+    pitch = 0,
+    gait,
+  ) {
+    if (!model) {
+      lamp?.(-0.22, 1, 0.25, lit, pitch);
+      return;
+    }
     const state = strike
       ? "attack"
       : speed > 2.6
@@ -198,7 +312,7 @@ export function actor(parent, cloth, enemy = true, hero = "male") {
     }
     mixer.update(dt);
     t += dt;
-    phase += dt * (speed > 3 ? 12 : 7);
+    phase = gait ?? phase + dt * (speed > 3 ? 12 : 7);
     weight = damp(
       weight,
       Math.min(1, speed / 3 + (speed > 0.1 ? 0.26 : 0)),
@@ -241,7 +355,7 @@ export function actor(parent, cloth, enemy = true, hero = "male") {
       if (bones.RightHand)
         body.worldToLocal(bones.RightHand.getWorldPosition(wrist));
       else wrist.set(-0.203, 0.969, 0.23);
-      lamp(wrist.x, wrist.y, wrist.z + 0.045, lit);
+      lamp(wrist.x, wrist.y, wrist.z + 0.045, lit, pitch);
     }
   }
   return {

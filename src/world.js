@@ -1,3 +1,4 @@
+import { attachProp } from "./rig";
 import { shaft } from "./cinema";
 import * as T from "three";
 export const rooms = [
@@ -17,16 +18,32 @@ export const rooms = [
     "Морг",
     "Палата 06",
     "Техотдел",
+    "Процедурная",
+    "Ординаторская",
+    "Перевязочная",
+    "Лаборатория",
+    "Палата 07",
+    "Рентген",
+    "Реанимация",
+    "Пост Б",
+    "Стерилизация",
+    "Карантин",
+    "Буфет",
+    "Палата 08",
+    "Диагностика",
+    "Прачечная",
+    "Архив Б",
+    "Диспетчерская",
   ],
   cardIds = [0, 3, 7, 9, 14];
 export const notes = {
   0: [
     "Журнал охраны",
-    "04:12. Снова плач в вентиляции. Заберите мою карту. Остальные — в архиве, у врача, в хирургии и в палате 06. Щиток в подвале откроется только с пятью картами.",
+    "04:12. Снова плач в вентиляции. Карты разнесли по обоим крыльям. Проверяйте столы и тумбы. Щиток в подвале откроется только с пятью картами.",
   ],
   3: [
     "Протокол эвакуации",
-    "Код выхода: сначала номер пациента из кабинета врача, затем номер ячейки из морга. Ищите бирку за решёткой.",
+    "Код выхода: сначала номер пациента, затем номер ячейки. Карту пациента и бирку могли перенести в другое крыло.",
   ],
   7: [
     "Карта пациента",
@@ -41,11 +58,11 @@ export const notes = {
     "Ячейка № 16. Дверца открыта изнутри. Вместо имени — «Плачущая». Номер ячейки завершает код.",
   ],
 };
-export const floor = (z) => Math.min(0, Math.max(-2.56, (z + 45) * 0.32)),
+export const floor = (z) => Math.min(0, Math.max(-2.56, (z + 93) * 0.32)),
   dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const pi = Math.PI,
   R = Math.random;
-export function world(scene, cam) {
+export function world(scene, cam, layout) {
   const loader = new T.TextureLoader(),
     mats = [],
     groups = new Map(),
@@ -255,7 +272,7 @@ export function world(scene, cam) {
     );
     ticks.push((t) => (g.rotation.z = 0.08 * Math.sin(t * 1.5 + i)));
   }
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 16; i++) {
     let z = -6 * i;
     obj(0, -0.07, z, 4.6, 0.14, 6, 1);
     obj(0, 3.56, z, 4.6, 0.12, 6, 2);
@@ -297,20 +314,25 @@ export function world(scene, cam) {
     for (let s of [-1, 1]) {
       let n = i * 2 + (s === 1 ? 1 : 0),
         x = s * 5.3,
-        extra = [1, 3, 6].includes(i),
+        extra = [1, 3, 6, 8, 9, 10, 11].includes(i),
         end = extra ? 14.3 : 8.3;
       for (let j = 0; j <= (extra ? 1 : 0); j++) {
         let u = x + s * j * 6;
         obj(u, -0.07, z, 6, 0.14, 6, 1);
         obj(u, 3.56, z, 6, 0.12, 6, 0, 0x887f78);
-        if (!j && (i === 2 || i === 5)) {
+        if (j && i > 8) {
+          wall(10.3 * s, z + 3, 4, 0.16);
+          obj(13.3 * s, 2.96, z + 3, 2, 1.08, 0.16);
+          obj(13.3 * s, 3.24, z, 0.3, 0.07, 1.8, 5, 0x9dc4b9);
+        } else if (!j && [2, 5, 8, 10, 13, 14, 15].includes(i)) {
           wall(4.3 * s, z + 3, 4, 0.16);
           wall(8.06 * s, z + 3, 0.48, 0.16);
           obj(7.05 * s, 2.62, z + 3, 1.59, 1.76, 0.19);
           for (let b = 0; b < 4; b++)
             obj(7.05 * s, 1.67 + b * 0.07, z + 3, 1.58, 0.033, 0.24);
         } else wall(u, z + 3, 6, 0.16);
-        if (i === 7 || (extra && j)) wall(u, z - 3, 6, 0.16);
+        if (i === 15 || (extra && j && (i < 8 || i === 11)))
+          wall(u, z - 3, 6, 0.16);
         if (j) {
           for (let k of [-1, 1]) wall(8.3 * s, z + k * 1.98, 0.2, 2.04);
           bed(u, z + 1.6);
@@ -334,7 +356,7 @@ export function world(scene, cam) {
             8.15 * s,
             2.75,
             z,
-            n === 13 ? "Ячейки" : "Подсобная",
+            i >= 8 ? "Обход Б" : n === 13 ? "Ячейки" : "Подсобная",
             (-s * pi) / 2,
           );
         }
@@ -460,7 +482,7 @@ export function world(scene, cam) {
         ticks.push((t) => (curtain.rotation.x = 0.043 * Math.sin(t + n)));
       }
       obj(x, 3.28, z, 1.36, 0.056, 0.4, 5, 0x849696);
-      if (n === 9) {
+      if ([9, 16, 18, 22].includes(n)) {
         obj(x, 2.97, z, 0.042, 1, 0.042);
         obj(x, 2.47, z, 0.54, 0.21, 0.54, 2, 0xffffff, null, cyl);
         obj(x, 2.36, z, 0.46, 0.02, 0.46, 5, 0xcffafa, null, cyl);
@@ -470,25 +492,41 @@ export function world(scene, cam) {
       obj(6.32 * s, 0.95, z - 1.61, 2.24, 0.08, 1, 3, 0xada399);
       for (let j = 0; j < 4; j++)
         obj(6.32 * s, 0.18 + 0.2 * j, z - 1.13, 0.32, 0.044, 0.06);
-      let key = cardIds.includes(n),
-        pick = group(s * 5.76, 1.24, z - 1.3);
-      item(key ? "key" : "battery", pick.position.x, pick.position.z, n, pick);
-      if (key) {
-        obj(0, 0, 0, 0.42, 0.26, 0.023, 5, 0xffdb8c, pick);
-        obj(0, 0.07, 0, 0.42, 0.044, 0.029, 5, 0x251914, pick);
-        obj(-0.11, -0.04, 0, 0.08, 0.07, 0.03, 5, 0x8b6630, pick);
+      const slot = layout.indexOf(n);
+      if (slot < 0) continue;
+      if (slot < 15) {
+        let key = slot < 5,
+          pick = group(s * 5.76, 1.24, z - 1.3);
+        item(
+          key ? "key" : slot < 10 ? "battery" : "energy",
+          pick.position.x,
+          pick.position.z,
+          n,
+          pick,
+        );
+        if (slot >= 10) {
+          pick.position.y = 1.112;
+          obj(0, 0, 0, 0.061, 0.24, 0.061, 5, 0x98df73, pick, cyl);
+          attachProp(pick, "energy", 0.24);
+          obj(0, -0.119, 0, 0.093, 0.003, 0.093, 5, 0x90cd62, pick, cyl);
+          continue;
+        }
+        if (key) {
+          obj(0, 0, 0, 0.42, 0.26, 0.023, 5, 0xffdb8c, pick);
+          obj(0, 0.07, 0, 0.42, 0.044, 0.029, 5, 0x251914, pick);
+          obj(-0.11, -0.04, 0, 0.08, 0.07, 0.03, 5, 0x8b6630, pick);
+        } else {
+          obj(0, 0, 0, 0.09, 0.32, 0.09, 5, 0x86b8cc, pick, cyl);
+          obj(0, 0.1, 0, 0.092, 0.07, 0.092, 5, 0x151819, pick, cyl);
+          obj(0, 0.18, 0, 0.047, 0.04, 0.047, 2, 0xffffff, pick, cyl);
+        }
+        ticks.push((t) => {
+          pick.rotation.y = t;
+          pick.position.y = 1.25 + Math.sin(2 * t + n) * 0.04;
+        });
       } else {
-        obj(0, 0, 0, 0.09, 0.32, 0.09, 5, 0x86b8cc, pick, cyl);
-        obj(0, 0.1, 0, 0.092, 0.07, 0.092, 5, 0x151819, pick, cyl);
-        obj(0, 0.18, 0, 0.047, 0.04, 0.047, 2, 0xffffff, pick, cyl);
-      }
-      ticks.push((t) => {
-        pick.rotation.y = t;
-        pick.position.y = 1.25 + Math.sin(2 * t + n) * 0.04;
-      });
-      if (notes[n]) {
-        let X = n === 13 ? 11.34 : s * 6.96;
-        item("read", X, z - 1.26, n);
+        let X = s * 6.32;
+        item("read", X, z - 1.26, [0, 3, 7, 9, 13][slot - 15]);
         obj(X, 1, z - 1.26, 0.47, 0.021, 0.34, 5, 0xf1e7bc);
         for (let k = 0; k < 6; k++)
           obj(
@@ -556,6 +594,11 @@ export function world(scene, cam) {
     piece(0, 0.94, 0.29, 0.73, 0.51, 0.062, 0x453b34);
     block(x, z, 1.01, 1.1);
   }
+  text(0, 2.82, -45, "Крыло Б • Процедуры", 0, 3.4, 0.46, "#482221");
+  text(0, 2.82, -45.02, "Крыло А • Выход", pi, 3.4, 0.46);
+  wheelchair(-1.27, -50, 0.63);
+  wheelchair(1.33, -78, -0.42);
+  bed(-1.08, -69);
   wheelchair(1.38, -3.67, 0.55);
   wheelchair(-1.47, -21.99, -0.34);
   bed(-1.06, -7.3);
@@ -583,29 +626,29 @@ export function world(scene, cam) {
   );
   item("exit", 0, 2.71);
   for (let j = 0; j < 16; j++) {
-    let z = -45.25 - j * 0.5;
+    let z = -93.25 - j * 0.5;
     obj(0, floor(z) - 0.1, z, 4.6, 0.2, 0.51, 1);
     obj(0, floor(z) + 3.58, z, 4.6, 0.19, 0.51);
     for (let s of [-1, 1]) obj(2.32 * s, floor(z) + 1.7, z, 0.2, 3.6, 0.52, 0);
   }
-  text(0, 2.6, -45, "Подвал ↓");
-  obj(0, -2.65, -56, 10, 0.18, 6, 1);
-  obj(0, 1, -56, 10, 0.2, 6);
-  obj(0, -0.82, -59, 10, 3.5, 0.22, 0);
+  text(0, 2.6, -93, "Подвал • Щитовая ↓");
+  obj(0, -2.65, -104, 10, 0.18, 6, 1);
+  obj(0, 1, -104, 10, 0.2, 6);
+  obj(0, -0.82, -107, 10, 3.5, 0.22, 0);
   for (let s of [-1, 1]) {
-    obj(s * 5, -0.82, -56, 0.2, 3.5, 6, 0);
-    obj(s * 3.6, -0.82, -53, 2.8, 3.5, 0.18, 0);
+    obj(s * 5, -0.82, -104, 0.2, 3.5, 6, 0);
+    obj(s * 3.6, -0.82, -101, 2.8, 3.5, 0.18, 0);
     for (let j of [3, 4]) {
-      obj(j * s, -0.82, -57, 0.44, 3.45, 0.44, 2, 0xffffff, null, cyl);
-      block(j * s, -57, 0.88, 0.88);
+      obj(j * s, -0.82, -105, 0.44, 3.45, 0.44, 2, 0xffffff, null, cyl);
+      block(j * s, -105, 0.88, 0.88);
     }
   }
-  obj(0, -1.25, -58.61, 1.73, 2, 0.55);
-  text(0, -0.57, -58.3, "Питание");
-  let lever = group(0, -1.2, -58.29);
+  obj(0, -1.25, -106.61, 1.73, 2, 0.55);
+  text(0, -0.57, -106.3, "Питание");
+  let lever = group(0, -1.2, -106.29);
   obj(0, 0.23, 0, 0.14, 0.52, 0.14, 5, 0xff3417, lever);
-  item("power", 0, -58.2);
-  for (let j = 0; j < 5; j++) {
+  item("power", 0, -106.2);
+  for (let j = 0; j < 10; j++) {
     let z = -4 - 9 * j;
     let vent = group(2.12, 2.48, z);
     for (let k = -3; k <= 3; k++)
@@ -666,6 +709,7 @@ export function world(scene, cam) {
       cyl,
       pi / 2,
     );
+  attachProp(hand, "flashlight", 0.38, -1);
   obj(0, -0.071, 0.045, 0.058, 0.072, 0.18, 4, 0x2b2420, hand, sphere, -0.47);
   for (let j = 0; j < 4; j++)
     obj(
@@ -815,7 +859,7 @@ export function world(scene, cam) {
     for (let l of lights) l.material.color.setRGB(0.77 * f, f, f);
     dust.position.x = 0.21 * Math.sin(t * 0.3);
     dust.position.y = 0.11 * Math.cos(0.36 * t);
-    let z = Math.min(-2, Math.max(-44, Math.round((p.z + 2) / 6) * 6 - 2));
+    let z = Math.min(-2, Math.max(-92, Math.round((p.z + 2) / 6) * 6 - 2));
     cold.position.set(Math.abs(p.x) > 3 ? p.x : 0, floor(z) + 2.98, z);
     cold.intensity = f * 6.2;
     next.position.set(0, floor(z - 7) + 2.88, z - 7);
@@ -837,17 +881,21 @@ export function world(scene, cam) {
     const dy = T.MathUtils.clamp(lagPitch - pitch, -0.12, 0.12);
     torch.target.position.set(6 * dx, 6 * dy, -6);
     beam.rotation.set(dy, -dx, 0);
-    hand.position.x = 0.29 + 0.23 * dx;
+    hand.position.x = Math.min(0.29, cam.aspect * 0.28) + 0.23 * dx;
     hand.rotation.z = dx * 0.26;
     hand.position.y = T.MathUtils.damp(
       hand.position.y,
-      (lit ? -0.217 : -0.46) + 0.08 * reach,
+      (lit ? -0.217 : -0.46) +
+        0.08 * reach +
+        0.005 * (p.speed || 0) * Math.sin(t * 10),
       12,
       dt,
     );
     hand.position.z = -0.51 - reach * 0.22;
-    hand.rotation.x = dy + 0.1 * Math.sin(t * 2) * 0.1 + 0.25 * reach;
-    hand.rotation.y = -dx - 0.15 * reach;
+    hand.quaternion.setFromUnitVectors(
+      new T.Vector3(0, 0, -1),
+      torch.target.position.clone().sub(hand.position).normalize(),
+    );
     if (event) {
       can.rotation.z = 0;
       can.position.set(
@@ -905,9 +953,9 @@ export function navigation(blocks) {
   function blocked(x, z, r = 0.24, pass = false) {
     if (
       z > 2.49 ||
-      z < -58 ||
+      z < -106 ||
       Math.abs(x) > 14 ||
-      (z < -44.7 && Math.abs(x) > (z > -53.35 ? 1.94 : 4.61))
+      (z < -92.7 && Math.abs(x) > (z > -101.35 ? 1.94 : 4.61))
     )
       return true;
     for (let b of rows.get(Math.floor(z)) || []) {
@@ -930,7 +978,7 @@ export function navigation(blocks) {
     return true;
   }
   const W = 121,
-    N = 245 * W,
+    N = 437 * W,
     grid = new Uint8Array(N),
     prev = new Int32Array(N),
     q = new Int32Array(N),

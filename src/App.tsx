@@ -28,7 +28,7 @@ import "@fontsource/anton/latin-400.css";
 import "@fontsource/oswald/cyrillic-500.css";
 import "@fontsource/oswald/latin-500.css";
 // @ts-ignore Browser simulation module
-import { game, notes, rooms, cardIds, audio, network } from "./game.js";
+import { game, notes, cardIds, audio, network } from "./game.js";
 // @ts-ignore Three.js menu
 import { hall } from "./hall.js";
 const touch =
@@ -272,17 +272,13 @@ export default function App() {
   const h = hud,
     mission =
       h.cards?.length < 5
-        ? "Карты: " +
-          cardIds
-            .filter((i: number) => !h.cards?.includes(i))
-            .map((i: number) => rooms[i].toLowerCase())
-            .join(" · ")
+        ? "Найдите 5 карт доступа в крыльях А и Б"
         : !h.power
           ? "Включите питание в подвале"
           : !h.notes?.includes(7)
-            ? "Найдите карту пациента у врача"
+            ? "Найдите карту пациента"
             : !h.notes?.includes(13)
-              ? "Найдите бирку в морге"
+              ? "Найдите бирку из тайника"
               : "Вернитесь к выходу · Код в записках";
   return (
     <main>
@@ -342,7 +338,7 @@ export default function App() {
             <Headphones />
             Рекомендуем играть в наушниках
           </footer>
-          <aside>V 3.1</aside>
+          <aside>V 3.2</aside>
         </>
       )}
       {playing && intro && (
@@ -365,6 +361,9 @@ export default function App() {
             <BatteryMedium />
             {h.bat}%<IdCard color="#edc078" />
             {h.cards?.length}/5{" "}
+            {h.boost > 0 && (
+              <span style={{ color: "#c7f88f" }}>⚡ {h.boost} с</span>
+            )}
             {online && (
               <>
                 <Wifi />
@@ -478,10 +477,8 @@ export default function App() {
                     value={opt.quality > 0.8 ? 1 : 0.72}
                     onChange={(e) => change({ quality: +e.target.value })}
                   >
-                    <option value="1">Ультра (AAA)</option>
-                    <option value="0.72">
-                      Производительность (для телефона)
-                    </option>
+                    <option value="1">Ультра AAA</option>
+                    <option value="0.72">Производительность</option>
                   </select>
                 </label>
                 {btn("Готово", back, true)}
@@ -496,7 +493,8 @@ export default function App() {
                 </p>
                 <p>
                   Соберите 5 карт доступа. Читайте записки на столах и ищите
-                  батареи. Щиток в подвале в конце коридора, выход — у начала.
+                  батареи. Энергетик ускоряет бег на 35% на 12 секунд. Щиток в
+                  подвале в конце коридора, выход — у начала.
                 </p>
                 <p>
                   Существо замечает свет и шум. Прячьтесь в шкафах, когда оно не
@@ -548,7 +546,7 @@ export default function App() {
                     {room.connecting ? "Подключение…" : "Комната"} · Код:{" "}
                     {room.code}
                   </p>
-                  <p>Игроки · {room.players.length} / 4</p>
+                  <p>Игроки · {room.players.length} / 6</p>
                   {room.players.map((n: string, i: number) => (
                     <div key={n}>
                       Игрок {i + 1}
@@ -569,7 +567,7 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <p>Кооператив для 2–4 игроков</p>
+                  <p>Кооператив для 2–6 игроков</p>
                   {btn("Создать комнату", () => connect(true), true)}
                   <input
                     className="code"
