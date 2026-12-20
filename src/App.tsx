@@ -28,6 +28,8 @@ import "@fontsource/oswald/cyrillic-500.css";
 import "@fontsource/oswald/latin-500.css";
 // @ts-ignore Browser simulation module
 import { game, notes, rooms, cardIds, audio, network } from "./game.js";
+// @ts-ignore Three.js menu
+import { hall } from "./hall.js";
 const touch =
   matchMedia("(pointer:coarse)").matches || navigator.maxTouchPoints > 0;
 const load = (k: string) => {
@@ -63,7 +65,7 @@ try {
 } catch {}
 async function download() {
   let html = await (await fetch(location.href)).text();
-  for (const name of ["ward", "cry", "material"]) {
+  for (const name of ["hall", "cry", "material", "relief", "rough"]) {
     let path = "/" + name + ".jpg";
     let image = await (await fetch(path)).blob();
     let url = await new Promise<string>((resolve, reject) => {
@@ -118,10 +120,31 @@ export default function App() {
     [room, lobby] = useState<any>({}),
     [id, input] = useState(""),
     [error, fail] = useState("");
+  const backdrop = useRef<HTMLCanvasElement>(null),
+    clock = useRef<HTMLSpanElement>(null);
+  const [intro, subtitle] = useState("");
   const saved = load(sk),
     home = screen === "home",
     playing = screen === "play",
     online = !!net.current;
+  useEffect(() => {
+    if (!home) return;
+    try {
+      return hall(backdrop.current, clock.current, opt.quality);
+    } catch (e) {
+      console.error(e);
+    }
+  }, [home, opt.quality]);
+  useEffect(() => {
+    if (!home) return;
+    const unlock = () => {
+      audio(opt);
+      const orientation = (window as any).DeviceOrientationEvent;
+      orientation?.requestPermission?.().catch(() => {});
+    };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, [home]);
   function change(obj: any) {
     let next = { ...opt, ...obj };
     update(next);
@@ -130,6 +153,7 @@ export default function App() {
     engine.current?.settings(next);
   }
   function leave() {
+    subtitle("");
     net.current?.close();
     net.current = null;
     lobby({});
@@ -153,6 +177,7 @@ export default function App() {
     engine.current?.dispose();
     try {
       engine.current = game(canvas.current, opt, data, net.current, {
+        subtitle,
         status,
         save: (d: any) => save(sk, d),
         pause,
@@ -273,8 +298,11 @@ export default function App() {
       <canvas ref={canvas} hidden={home} />
       {home && (
         <>
-          <div className="ward" />
-          <div className="dust" />
+          <canvas ref={backdrop} className="hall" />
+          <div className="shade" />
+          <div className="rec">
+            <b /> REC <span ref={clock}>00:00:00</span>
+          </div>
           <div className="tools">
             <button
               aria-label="Звук"
@@ -303,7 +331,9 @@ export default function App() {
           </div>
           <div className="menu">
             <div className="the">THE</div>
-            <h1 style={{ maskImage: mask }}>CRYING ONE</h1>
+            <h1 style={{ maskImage: mask }}>
+              CRYING <em>ONE</em>
+            </h1>
             <nav>
               {saved && menu("Продолжить", Play, () => start(saved), true)}
               {menu(
@@ -321,10 +351,19 @@ export default function App() {
             <Headphones />
             Рекомендуем играть в наушниках
           </footer>
-          <aside>V 3.0</aside>
+          <aside>V 3.1</aside>
         </>
       )}
-      {playing && (
+      {playing && intro && (
+        <div className="film">
+          <p key={intro}>{intro}</p>
+          <button onClick={() => engine.current?.skip()}>
+            Пропустить <small>(Пробел / Нажать)</small>
+            <ChevronRight />
+          </button>
+        </div>
+      )}
+      {playing && !intro && (
         <div className="hud">
           <div className="damage" style={{ opacity: h.hit || 0 }} />
           {h.scare && <div className="scare" />}
@@ -445,12 +484,13 @@ export default function App() {
                 <label>
                   Графика
                   <select
-                    value={opt.quality}
+                    value={opt.quality > 0.8 ? 1 : 0.72}
                     onChange={(e) => change({ quality: +e.target.value })}
                   >
-                    <option value="0.5">Низкая</option>
-                    <option value="0.72">Средняя</option>
-                    <option value="1">Высокая</option>
+                    <option value="1">Ультра (AAA)</option>
+                    <option value="0.72">
+                      Производительность (для телефона)
+                    </option>
                   </select>
                 </label>
                 {location.protocol !== "file:" &&
@@ -495,7 +535,8 @@ export default function App() {
                 <>
                   <p className="flex items-center gap-3">
                     <Wifi color={room.connecting ? "#edc078" : "#80c894"} />
-                    {room.connecting ? "Подключение…" : "Комната"} · Код: {room.code}
+                    {room.connecting ? "Подключение…" : "Комната"} · Код:{" "}
+                    {room.code}
                   </p>
                   <p>Игроки · {room.players.length} / 4</p>
                   {room.players.map((n: string, i: number) => (

@@ -1,3 +1,4 @@
+import { shaft } from "./cinema";
 import * as T from "three";
 export const rooms = [
     "Охрана",
@@ -53,19 +54,33 @@ export function world(scene, cam) {
     items = [],
     ticks = [],
     lights = [];
+  const maps = ["/material.jpg", "/relief.jpg", "/rough.jpg"].map((url) =>
+    loader.load(url, (atlas) => {
+      for (const m of mats)
+        for (const t of [m.map, m.normalMap, m.roughnessMap])
+          if (t?.source === atlas.source) t.needsUpdate = true;
+    }),
+  );
+  maps[0].colorSpace = T.SRGBColorSpace;
   for (let i = 0; i < 4; i++) {
-    let map = loader.load("/material.jpg");
-    map.offset.set((i % 2) * 0.5 + 0.004, i < 2 ? 0.504 : 0.004);
-    map.repeat.set(0.492, 0.492);
-    map.colorSpace = T.SRGBColorSpace;
-    map.anisotropy = 4;
+    const [map, normalMap, roughnessMap] = maps.map((atlas) => {
+      const part = new T.Texture();
+      part.source = atlas.source;
+      part.colorSpace = atlas.colorSpace;
+      part.offset.set((i % 2) * 0.5 + 0.004, i < 2 ? 0.504 : 0.004);
+      part.repeat.set(0.492, 0.492);
+      part.anisotropy = 4;
+      return part;
+    });
+    const depth = [1.6, 0.78, 1.15, 0.45][i];
     mats.push(
-      new T.MeshPhongMaterial({
+      new T.MeshStandardMaterial({
         map,
-        bumpMap: map,
-        bumpScale: 0.043,
-        shininess: i === 1 ? 29 : 9,
-        specular: i === 1 ? 0x999999 : 0x272727,
+        normalMap,
+        roughnessMap,
+        normalScale: new T.Vector2(depth, depth),
+        roughness: 1,
+        metalness: i === 2 ? 0.48 : 0,
       }),
     );
   }
@@ -552,6 +567,20 @@ export function world(scene, cam) {
     obj(j * 0.68, 1, 2.73, 1.26, 0.08, 0.09);
   }
   text(0, 2.87, 2.84, "Выход", pi, 1.6, 0.38, "#125434");
+  obj(0, 1.26, 2.65, 0.34, 0.29, 0.11, 2, 0xeac591);
+  obj(0, 1.29, 2.59, 0.045, 0.078, 0.02, 4, 0x111111);
+  obj(
+    0,
+    1.43,
+    2.67,
+    1,
+    1,
+    1,
+    2,
+    0xeeeae1,
+    null,
+    new T.TorusGeometry(0.107, 0.025, 8, 24),
+  );
   item("exit", 0, 2.71);
   for (let j = 0; j < 16; j++) {
     let z = -45.25 - j * 0.5;
@@ -615,7 +644,10 @@ export function world(scene, cam) {
   torch.position.set(0.055, -0.028, -0.17);
   torch.target.position.set(0, 0, -6);
   cam.add(torch, torch.target);
-  torch.shadow.mapSize.set(768, 768);
+  const beam = shaft(cam);
+  torch.shadow.mapSize.set(2048, 2048);
+  torch.shadow.radius = 3;
+  torch.shadow.camera.near = 0.16;
   torch.shadow.normalBias = 0.027;
   torch.shadow.bias = -0.0006;
   let hand = group(0.29, -0.21, -0.51, cam);
@@ -683,6 +715,28 @@ export function world(scene, cam) {
   cx.fillStyle = grad;
   cx.fillRect(0, 0, 64, 64);
   let halo = new T.CanvasTexture(cv);
+  dust.material.map = halo;
+  dust.material.size = 0.032;
+  for (let i = 0; i < 15; i++) {
+    const cloud = new T.Sprite(
+      new T.SpriteMaterial({
+        map: halo,
+        color: 0x779aa6,
+        transparent: true,
+        opacity: 0.12,
+        depthWrite: false,
+      }),
+    );
+    cloud.scale.set(5, 0.75 + (i % 3) * 0.4, 1);
+    scene.add(cloud);
+    ticks.push((t) => {
+      cloud.position.set(
+        Math.sin(i * 4 + t * 0.22),
+        0.26 + 0.2 * Math.sin(i + t * 0.4),
+        -i * 3,
+      );
+    });
+  }
   for (let j = 0; j < 16; j++) {
     let cloud = new T.Sprite(
       new T.SpriteMaterial({
@@ -749,6 +803,7 @@ export function world(scene, cam) {
     ambient.intensity = p.power ? 0.92 : 0.39;
     lever.rotation.z = p.power ? 0 : pi;
     torch.visible = lit;
+    beam.visible = lit && torch.castShadow;
     hand.position.y = T.MathUtils.damp(
       hand.position.y,
       (lit ? -0.217 : -0.46) + 0.08 * reach,
@@ -789,7 +844,15 @@ export function world(scene, cam) {
       d.g.position.z = d.z - 1.74 * d.slide;
     }
   }
-  return { doors, items, torch, cloth: mats[3], tick, ...navigation(blocks) };
+  return {
+    doors,
+    items,
+    torch,
+    hand,
+    cloth: mats[3],
+    tick,
+    ...navigation(blocks),
+  };
 }
 export function navigation(blocks) {
   let rows = new Map();

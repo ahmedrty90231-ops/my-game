@@ -1,3 +1,5 @@
+import { prologue } from "./intro";
+import { cinema } from "./cinema";
 import * as T from "three";
 import { world, notes, rooms, cardIds, dist, floor } from "./world";
 import { actor } from "./rig";
@@ -105,9 +107,30 @@ export function game(canvas, opt, data, net, ui) {
     monsterStep = 0,
     chasing = false,
     activity = 0;
+  const fx = cinema(renderer, scene, cam);
+  let intro = data ? null : prologue(cam, w, beast, ui.subtitle),
+    introStart = null,
+    waiting = false;
+  function play() {
+    if (!intro) return;
+    intro.end();
+    intro = null;
+    if (net?.host) net.send({ introEnded: true });
+    last = performance.now();
+    resume();
+  }
+  function skip() {
+    if (!intro) return;
+    if (authority) play();
+    else {
+      waiting = true;
+      ui.subtitle("Ожидание напарника…");
+    }
+  }
   let adaptive = 1,
     slow = 0;
   function settings(o) {
+    if (opt.quality !== o.quality) adaptive = 1;
     opt = o;
     let x = canvas.clientWidth || innerWidth,
       y = canvas.clientHeight || innerHeight;
@@ -133,6 +156,7 @@ export function game(canvas, opt, data, net, ui) {
     cam.aspect = x / y;
     cam.updateProjectionMatrix();
     w.torch.castShadow = opt.quality > 0.8 && adaptive > 0.76;
+    fx.resize(opt.quality > 0.8 && adaptive > 0.65);
   }
   settings(opt);
   function say(text) {
@@ -202,7 +226,7 @@ export function game(canvas, opt, data, net, ui) {
     paused = false;
     audio(opt);
     settings(opt);
-    if (!navigator.maxTouchPoints)
+    if (!intro && !navigator.maxTouchPoints)
       try {
         canvas.requestPointerLock?.()?.catch(() => {});
       } catch {}
@@ -364,24 +388,34 @@ export function game(canvas, opt, data, net, ui) {
   on(window, "resize", () => settings(opt));
   on(window, "keydown", (e) => {
     if (paused || done || e.repeat) return;
+    if (intro) {
+      if (e.code === "Space") {
+        e.preventDefault();
+        skip();
+      }
+      return;
+    }
     keys.add(e.code);
     if (e.code === "Escape" || e.code === "KeyP") ui.pause();
     else if (!e.code.startsWith("Shift")) action(e.code);
   });
   on(window, "keyup", (e) => keys.delete(e.code));
   on(window, "blur", () => {
-    if (!paused && !done && !dead) ui.pause();
+    if (!intro && !paused && !done && !dead) ui.pause();
   });
   on(document, "pointerlockchange", () => {
-    if (!document.pointerLockElement && !paused && !done && !dead) ui.pause();
+    if (!intro && !document.pointerLockElement && !paused && !done && !dead)
+      ui.pause();
   });
   on(canvas, "pointerdown", (e) => {
-    if (paused) return;
+    if (paused || intro) return;
+    if (!navigator.maxTouchPoints && !document.pointerLockElement)
+      canvas.requestPointerLock?.()?.catch(() => {});
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
   });
   on(window, "pointermove", (e) => {
-    if (paused || hidden) return;
+    if (paused || hidden || intro) return;
     let locked = document.pointerLockElement === canvas;
     if (!locked && drag?.id !== e.pointerId) return;
     let k =
@@ -592,6 +626,7 @@ export function game(canvas, opt, data, net, ui) {
   if (net)
     net.ondata = (m, id) => {
       if (done) return;
+      if (!authority && intro && (m.introEnded || m.state)) play();
       if (m.lost && !dead) {
         dead = true;
         deathAt = t + 1;
@@ -682,11 +717,24 @@ export function game(canvas, opt, data, net, ui) {
       dt = Math.min(0.06, elapsed / 1000);
     last = now;
     if (!paused && opt.quality > 0.6 && adaptive > 0.62) {
-      slow = Math.max(0, slow + (elapsed > 47 ? 1 : -0.35));
+      slow = Math.max(0, slow + (elapsed > 220 ? 4 : elapsed > 47 ? 1 : -0.35));
       if (slow >= 12) {
         adaptive *= 0.78;
         slow = 0;
         settings(opt);
+      }
+    }
+    if (intro) {
+      introStart ??= now;
+      const seconds = (now - introStart) / 1000;
+      if (seconds >= 14 && authority) play();
+      else {
+        if (seconds >= 14 && !waiting) skip();
+        if (!waiting) {
+          intro.frame(seconds, dt);
+          fx.draw(seconds, seconds > 12 ? 4 : 30);
+        }
+        return;
       }
     }
     if ((paused && !net) || dt <= 0) return;
@@ -754,7 +802,7 @@ export function game(canvas, opt, data, net, ui) {
       updateHud();
       nextHud = t + 0.085;
     }
-    renderer.render(scene, cam);
+    fx.draw(t, d);
   }
   function dispose() {
     cancelAnimationFrame(raf);
@@ -767,11 +815,17 @@ export function game(canvas, opt, data, net, ui) {
       if (o.geometry) resources.add(o.geometry);
       if (o.material) {
         resources.add(o.material);
-        if (o.material.map) resources.add(o.material.map);
+        for (const tex of [
+          o.material.map,
+          o.material.normalMap,
+          o.material.roughnessMap,
+        ])
+          if (tex) resources.add(tex);
       }
     });
     for (let resource of resources) resource.dispose();
     w.torch.shadow.dispose();
+    fx.dispose();
     renderer.dispose();
   }
   syncItems();
@@ -780,5 +834,5 @@ export function game(canvas, opt, data, net, ui) {
   persist();
   updateHud();
   raf = requestAnimationFrame(frame);
-  return { pause, resume, settings, stick, action, win, dispose };
+  return { skip, pause, resume, settings, stick, action, win, dispose };
 }

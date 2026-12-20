@@ -18,8 +18,7 @@ body {
 }
 main,
 canvas,
-.ward,
-.dust,
+.shade,
 .veil,
 .hud,
 .damage,
@@ -33,39 +32,6 @@ canvas,
 }
 main {
   isolation: isolate;
-}
-.ward {
-  background:
-    linear-gradient(90deg, #0007, transparent 65%),
-    url("/ward.jpg") 55% center/cover;
-  animation: breathe 20s ease-in-out infinite alternate;
-}
-.dust {
-  background:
-    radial-gradient(1.3px 1.3px at 43% 20%, #ffedcf88, transparent),
-    radial-gradient(2px 2px at 70% 66%, #dddddd70, transparent),
-    radial-gradient(1px 1px at 37% 62%, #ffecce80, transparent);
-  background-size:
-    191px 293px,
-    367px 249px,
-    139px 137px;
-  animation: float 32s linear infinite;
-  opacity: 0.65;
-  mask-image: linear-gradient(90deg, transparent, #000 65%, transparent);
-}
-@keyframes float {
-  to {
-    background-position:
-      191px -293px,
-      367px -249px,
-      139px -137px;
-  }
-}
-@keyframes breathe {
-  to {
-    transform: scale(1.035);
-    filter: brightness(0.89);
-  }
 }
 @keyframes appear {
   from {
@@ -444,9 +410,6 @@ article .row {
   }
 }
 @media (orientation: portrait) {
-  .ward {
-    background-position: 76% center;
-  }
   .menu {
     --size: 17vw;
     top: 15%;
@@ -462,14 +425,6 @@ article .row {
   .row {
     font-size: clamp(13px, 3.5vw, 18px);
     height: 6.5dvh;
-  }
-  .ward:after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background:
-      linear-gradient(90deg, #000e, transparent 95%),
-      linear-gradient(#0007, transparent 60%, #000b);
   }
   footer,
   aside {
@@ -502,5 +457,231 @@ article .row {
   .notice {
     top: 25%;
     width: 75%;
+  }
+}
+.shade {
+  background:
+    linear-gradient(90deg, #010406a8, transparent 59%),
+    linear-gradient(#0004, transparent 25%, transparent 70%, #000b);
+  pointer-events: none;
+}
+.rec {
+  position: absolute;
+  left: var(--x);
+  top: 6%;
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  letter-spacing: 0.13em;
+  font: 500 clamp(12px, 1.65dvh, 17px) Oswald;
+  color: #ed4941;
+}
+.rec b {
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  background: #fa2925;
+  box-shadow: 0 0 10px #ec241ea8;
+  animation: record 2s infinite alternate;
+}
+.rec span {
+  margin-left: 0.55em;
+  letter-spacing: 0.12em;
+  font: 0.96em monospace;
+  color: #b2babe;
+}
+@keyframes record {
+  to {
+    opacity: 0.55;
+  }
+}
+.hall ~ .tools {
+  right: 5%;
+  gap: 1.1em;
+}
+.hall ~ .tools button {
+  border: 1px solid #c6d8d84d;
+  background: #03090c63;
+  border-radius: 3px;
+}
+.hall ~ .tools button:hover {
+  border-color: #eee;
+}
+.menu {
+  --size: calc(8.75 * var(--unit));
+  top: 49.5%;
+}
+.the {
+  font-size: calc(var(--size) * 0.248);
+  letter-spacing: 0.5em;
+  gap: 0.8em;
+  color: #e4e4dc;
+}
+.the:before,
+.the:after {
+  height: 1px;
+  background: linear-gradient(90deg, #adb7af11, #c9cfc9ab);
+}
+.the:after {
+  margin-left: -0.5em;
+}
+h1 {
+  letter-spacing: 0.006em;
+  background-image: linear-gradient(165deg, #fffef3, #c3c4bd 83%);
+}
+h1 em {
+  color: #c72221;
+  font-style: normal;
+}
+nav {
+  width: clamp(270px, 25vw, 42dvh);
+  gap: 0.62dvh;
+}
+nav .row,
+nav .row:hover:not(:disabled),
+nav .row:focus-visible {
+  background: none;
+  border: none;
+  isolation: isolate;
+  color: #dddfdb;
+  letter-spacing: 0.155em;
+  font-size: clamp(16px, 2.42dvh, 28px);
+  padding-left: 7%;
+  height: 7.35dvh;
+}
+nav .row:before {
+  opacity: 0;
+  mix-blend-mode: normal;
+  z-index: -1;
+  background:
+    linear-gradient(
+      94deg,
+      #ba1414ee 5%,
+      #a40a0aed 54%,
+      #94101070 85%,
+      transparent
+    ),
+    url("/material.jpg") bottom left/200% 200%;
+  background-blend-mode: multiply;
+  mask-image: linear-gradient(90deg, #000 56%, transparent);
+  transition: opacity 0.2s;
+}
+nav .row:is(.red, :hover, :focus-visible) {
+  color: #fff;
+}
+nav .row:is(.red, :hover, :focus-visible):before {
+  opacity: 1;
+  background-blend-mode: normal;
+  background-image:
+    linear-gradient(94deg, #b41414ed, #980808ce 70%, #7a0a0a99),
+    url("/material.jpg");
+}
+nav .row:is(.red, :hover, :focus-visible):after {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 3px;
+  top: 0;
+  bottom: 0;
+  background: #ff3731;
+  box-shadow: 0 0 12px #dd0b0b90;
+}
+nav .row:not(.red):not(:hover) svg:last-child {
+  opacity: 0;
+}
+nav .row svg:first-child {
+  width: 1.17em;
+  height: 1.17em;
+}
+footer {
+  color: #adb4b4;
+  letter-spacing: 0.04em;
+}
+aside {
+  right: 5%;
+}
+article select {
+  max-width: 68%;
+  font-size: 0.88em;
+}
+.film {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#000 10%, transparent 10%, transparent 90%, #000 90%),
+    linear-gradient(transparent 65%, #000b);
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.film p {
+  text-shadow: 0 2px 5px black;
+  text-align: center;
+  max-width: 85%;
+  margin-bottom: 14dvh;
+  font-size: clamp(16px, 2.6dvh, 28px);
+  animation: appear 0.3s;
+}
+.film button {
+  position: absolute;
+  right: 3vw;
+  bottom: 0;
+  height: 10dvh;
+  border: 0;
+  background: none;
+  pointer-events: auto;
+  gap: 0.6em;
+  font-size: clamp(13px, 2dvh, 22px);
+}
+.film small {
+  color: #aaa;
+}
+@media (orientation: portrait) {
+  .menu {
+    --size: min(16.6vw, 11dvh);
+    top: 17%;
+  }
+  .menu nav {
+    margin-top: 10dvh;
+    width: min(69vw, 320px);
+  }
+  nav .row {
+    font-size: min(4vw, 2.3dvh);
+    height: 7dvh;
+  }
+  .shade {
+    background:
+      linear-gradient(90deg, #000b, transparent),
+      linear-gradient(#000a, transparent 54%, #000b);
+  }
+  .rec {
+    top: 5.8%;
+  }
+  footer {
+    max-width: 70%;
+    font-size: 11px;
+  }
+  .hall ~ .tools {
+    font-size: 12px;
+  }
+}
+@media (max-height: 600px) and (orientation: landscape) {
+  nav {
+    width: max(200px, 28vw);
+  }
+  nav .row {
+    height: 9dvh;
+    font-size: 3.55dvh;
+  }
+  .menu {
+    --size: 13.5dvh;
+  }
+  .menu:has(nav button:nth-child(5)) {
+    --size: 11dvh;
+    top: 50%;
+  }
+  .rec {
+    top: 4%;
   }
 }
